@@ -12,11 +12,26 @@
 //
 //===----------------------------------------------------------------------===//
 
+import Atomics
 import Logging
 import NIOCore
 import NIOHTTP1
 
 import struct Foundation.URL
+
+@available(macOS 10.15, iOS 13.0, watchOS 6.0, tvOS 13.0, *)
+extension Logger {
+    private func requestInfo(_ request: HTTPClientRequest) -> Logger.Metadata.Value {
+        "\(request.method) \(request.url)"
+    }
+
+    func attachingRequestInformation(_ request: HTTPClientRequest, requestID: Int) -> Logger {
+        var modified = self
+        modified[metadataKey: "ahc-prev-request"] = nil
+        modified[metadataKey: "ahc-request-id"] = "\(requestID)"
+        return modified
+    }
+}
 
 @available(macOS 10.15, iOS 13.0, watchOS 6.0, tvOS 13.0, *)
 extension HTTPClient {
@@ -27,7 +42,7 @@ extension HTTPClient {
     ///   - deadline: Point in time by which the request must complete.
     ///   - logger: The logger to use for this request.
     ///
-    /// - warning: This method may violates Structured Concurrency because it returns a `HTTPClientResponse` that needs to be
+    /// - warning: This method may violate Structured Concurrency because it returns a `HTTPClientResponse` that needs to be
     ///            streamed by the user. This means the request, the connection and other resources are still alive when the request returns.
     ///
     /// - Returns: The response to the request. Note that the `body` of the response may not yet have been fully received.
@@ -36,16 +51,21 @@ extension HTTPClient {
         deadline: NIODeadline,
         logger: Logger? = nil
     ) async throws -> HTTPClientResponse {
-        try await self.executeAndFollowRedirectsIfNeeded(
+        let logger = (logger ?? Self.loggingDisabled).attachingRequestInformation(
+            request,
+            requestID: globalRequestID.wrappingIncrementThenLoad(ordering: .relaxed)
+        )
+
+        return try await self.executeAndFollowRedirectsIfNeeded(
             request,
             deadline: deadline,
-            logger: logger ?? Self.loggingDisabled,
+            logger: logger,
             redirectState: RedirectState(self.configuration.redirectConfiguration.mode, initialURL: request.url)
         )
     }
 }
 
-// MARK: Connivence methods
+// MARK: Convenience methods
 
 @available(macOS 10.15, iOS 13.0, watchOS 6.0, tvOS 13.0, *)
 extension HTTPClient {

@@ -1019,6 +1019,35 @@ final class AsyncAwaitEndToEndTests: XCTestCase {
             }
         }
     }
+
+    func testLoggerMetadataContainsRequestID() async throws {
+        let bin = HTTPBin(.http2(compress: false))
+        defer { XCTAssertNoThrow(try bin.shutdown()) }
+        let client = makeDefaultHTTPClient()
+        defer { XCTAssertNoThrow(try client.syncShutdown()) }
+
+        let logStore = CollectEverythingLogHandler.LogStore()
+        var logger = Logger(
+            label: "\(#function)",
+            factory: { _ in
+                CollectEverythingLogHandler(logStore: logStore)
+            }
+        )
+
+        logger.logLevel = .trace
+
+        let request = HTTPClientRequest(url: "https://localhost:\(bin.port)/get")
+        _ = await XCTAssertNoThrowWithResult(
+            try await client.execute(request, deadline: .now() + .seconds(10), logger: logger)
+        )
+
+        let logs = logStore.allEntries
+
+        XCTAssertNotNil(
+            logs.first?.metadata["ahc-request-id"],
+            "Logger metadata should contain ahc-request-id"
+        )
+    }
 }
 
 struct AnySendableSequence<Element>: @unchecked Sendable {
